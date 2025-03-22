@@ -1,0 +1,284 @@
+/* public/style.css */
+/* Basic resets & fonts */
+html, body, pre, code, kbd, samp {
+    font-family: 'Press Start 2P', cursive;
+  }
+  
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: #2d2d4d;
+    color: #fff;
+    position: relative;
+    overflow-x: hidden;
+    min-height: 100vh; /* Ensure full viewport height */
+    display: flex;
+    flex-direction: column;
+  }
+  
+  /* Background animation */
+  .background-animation {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: linear-gradient(125deg, #2d2d4d, #1a1a2e);
+    z-index: -1;
+    overflow: hidden;
+  }
+  
+  .background-animation::before {
+    content: '';
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    background-image: 
+      radial-gradient(circle, rgba(255, 255, 255, 0.1) 1px, transparent 1px),
+      radial-gradient(circle, rgba(255, 255, 255, 0.1) 1px, transparent 1px);
+    background-size: 30px 30px;
+    background-position: 0 0, 15px 15px;
+  }
+  
+  .container {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 0 1rem;
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+  }
+  
+  /* Header styling - COMPACT */
+  .main-header {
+    text-align: center;
+    padding: 0.75rem 0; /* REDUCED padding */
+    margin-bottom: 0.5rem; /* MINIMUM spacing */
+  }
+  
+  .title-container {
+    background-color: rgba(25, 25, 35, 0.8) !important;
+    border-color: #fdbd56 !important;
+    position: relative;
+    padding: 0.5rem !important; /* REDUCED padding */
+  }
+  
+  .header-title {
+    font-size: 1.75rem; /* SLIGHTLY smaller */
+    margin-bottom: 0.5rem; /* REDUCED margin */
+    text-shadow: 3px 3px 0 #ff01b6;
+  }
+  
+  .header-subtitle {
+    font-size: 0.7rem; /* SMALLER subtitle */
+    margin-bottom: 0.5rem; /* REDUCED margin */
+  }
+  
+  .server-info {
+    font-size: 0.6rem; /* SMALLER info text */
+    padding: 0.3rem; /* SMALLER padding */
+    background-color: rgba(0, 0, 0, 0.3);
+    border-radius: 4px;
+    display: inline-block;
+  }
+  
+  .nes-icon.trophy {
+    position: absolute;
+    right: 1rem;
+    top: 0.5rem;
+  }
+  
+  /* Main section - OPTIMIZED for space */
+  .main-section {
+    border-color: #1edcef !important;
+    background-color: rgba(25, 25, 35, 0.8) !important;
+    margin-bottom: 0.5rem; /* REDUCED margin */
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 0.5rem !important; /* REDUCED padding */
+  }
+  
+  .main-section .title {
+    color: #000 !important;
+    font-size: 0.9rem; /* SMALLER title */
+    padding: 0.3rem !important; /* SMALLER padding */
+  }
+  
+  /* User grid layout */
+  .users-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 1rem; /* REDUCED gap */
+    padding: 0.5rem; /* REDUCED padding */
+    flex: 1;
+  }
+  
+  /* User card styling - OPTIMIZED size */
+  .user-card-wrapper {
+    position: relative;
+    transition: all 0.3s ease;
+  }
+  
+  .user-card-wrapper:hover {
+    transform: translateY(-3px) scale(1.02);
+    z-index: 10;
+  }
+  
+  /* Online/Offline states */
+  .user-card-wrapper.offline .user-card {
+    background-color: rgba(15, 15, 25, 0.95) !important;
+    border-width: 4px !important;
+  }
+  
+  .user-card-wrapper.online .user-card {
+    background-color: rgba(40, 40, 60, 0.9) !important;
+    border-width: 4px !important;
+  }
+  
+  /* Card title styling */
+  .user-card {
+    border-width: 4px !important;
+    overflow: hidden;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    padding: 0 !important; /* REMOVE default padding */
+  }
+  
+  .user-card .title {
+    color: #000 !important;
+    font-size: 0.9rem;
+    padding: 0.4rem !important;
+    margin: 0 !important;
+  }
+  
+  /* Card content layout */
+  .card-content {
+    display: flex;
+    padding: 0.5rem;
+    flex-grow: 1;
+  }
+  
+  /* Avatar styling */
+  .avatar-container {
+    position: relative;
+    margin-right: 0.75rem;
+    flex-shrink: 0;
+  }
+  
+  .avatar {
+    width: 85px; /* OPTIMIZED size */
+    height: 85px;
+    image-rendering: pixelated;
+    border: 3px solid #333;
+    border-radius: 5px;
+  }
+  
+  /* Status badge */
+  .status-badge {
+    position: absolute;
+    bottom: -12px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #000;
+    width: 110%;
+    text-align: center;
+    font-size: 0.6rem;
+    padding: 3px 0;
+    border: 2px solid #fff;
+    border-radius: 3px;
+    box-shadow: 0 0 5px rgba(0, 0, 0, 0.6);
+  }
+  
+  .user-card-wrapper.online .status-badge {
+    background-color: #007700;
+    border-color: #00ff00;
+  }
+  
+  .user-card-wrapper.offline .status-badge {
+    background-color: #770000;
+    border-color: #ff0000;
+  }
+  
+  /* The details for the user */
+  .details {
+    font-size: 0.7rem;
+    line-height: 1.3;
+    flex-grow: 1;
+  }
+  
+  .details p {
+    margin: 0.4rem 0; /* REDUCED space between lines */
+    word-wrap: break-word;
+  }
+  
+  /* Footer styling - COMPACT */
+  .main-footer {
+    text-align: center;
+    background-color: rgba(25, 25, 35, 0.8) !important;
+    border-color: #fd5eb8 !important;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    padding: 0.5rem !important; /* REDUCED padding */
+    margin-top: auto; /* Push to bottom */
+  }
+  
+  .footer-text {
+    font-size: 0.6rem; /* SMALLER text */
+  }
+  
+  .footer-text a {
+    text-decoration: underline;
+  }
+  
+  .footer-text a:hover {
+    animation: blink 0.5s infinite;
+  }
+  
+  /* Animations */
+  @keyframes blink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+  }
+  
+  /* Responsive adjustments */
+  @media screen and (max-width: 1024px) {
+    .users-grid {
+      grid-template-columns: repeat(2, 1fr);
+    }
+  }
+  
+  @media screen and (max-width: 767px) {
+    .users-grid {
+      grid-template-columns: 1fr;
+    }
+    
+    .card-content {
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+    
+    .avatar-container {
+      margin-right: 0;
+      margin-bottom: 1rem;
+    }
+    
+    .header-title {
+      font-size: 1.25rem;
+    }
+    
+    .main-footer {
+      flex-direction: column;
+    }
+  }
+  
+  /* Media query for very large screens to prevent excessive sizing */
+  @media screen and (min-height: 900px) {
+    .container {
+      max-height: 100vh;
+    }
+  }
