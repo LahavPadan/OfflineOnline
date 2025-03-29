@@ -1,0 +1,4 @@
+Invoke-WebRequest -Uri "http://localhost:3000/api/users/0/status" `
+  -Method POST `
+  -ContentType "application/json" `
+  -Body '{"status":"online"}'

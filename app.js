@@ -1,55 +1,77 @@
-// app.js
 const express = require('express');
 const path = require('path');
-const { generateUsers, getLocalIP, logActivity, activityLog } = require('./utils');
+
+// Our utils
+const {
+  initUsers,
+  getUsers,
+  toggleUserStatus,
+  setUserStatus,
+  getLocalIP
+} = require('./utils');
+
+// Renders the main page
 const { renderMain } = require('./views/main');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Generate users initially
-let users = generateUsers(8); // or however many you like
+// 1) Initialize the users data once
+initUsers();
 
-// Middleware
+// 2) Middlewares
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use(express.static(path.join(__dirname, 'public'))); // to serve style.css, script.js, etc.
 
-// Serve static files from /public
-app.use(express.static(path.join(__dirname, 'public')));
+// 3) Routes
 
-// ========== ROUTES ==========
-
-// Home: Renders our main page
+// Home page
 app.get('/', (req, res) => {
-  res.send(renderMain(users));
+  res.send(renderMain(getUsers(), PORT));
 });
 
-// API: Get all users
+// Status/health check (optional)
+app.get('/status', (req, res) => {
+  res.send('<h1>Server OK</h1>');
+});
+
+// Get user list (for front-end refreshing)
 app.get('/api/users', (req, res) => {
-  res.json(users);
+  res.json(getUsers());
 });
 
-// API: Refresh user data
-app.post('/api/refresh-users', (req, res) => {
-  users = generateUsers(8);
-  logActivity({ action: 'manual-refresh', description: 'Admin manually refreshed user data' });
-  return res.json({ success: true, message: 'User data refreshed!' });
+// Toggle user’s status
+app.post('/api/users/:userId/toggle-status', (req, res) => {
+  const result = toggleUserStatus(req.params.userId);
+  if (result.success) {
+    return res.json(result);
+  }
+  return res.status(404).json(result);
 });
 
-// API: Get activity log
-app.get('/api/activity', (req, res) => {
-  res.json(activityLog);
+// Explicitly set user’s status
+app.post('/api/users/:userId/status', (req, res) => {
+  const { status } = req.body;
+  if (!['online', 'offline'].includes(status)) {
+    return res.status(400).json({ success: false, message: 'Invalid status' });
+  }
+  const result = setUserStatus(req.params.userId, status === 'online');
+  if (result.success) {
+    return res.json(result);
+  }
+  return res.status(404).json(result);
 });
 
-// Start server
+// 4) Start server
 app.listen(PORT, () => {
   const ip = getLocalIP();
   console.log(`
 ╔═══════════════════════════════════════════╗
 ║  Retro Avatars Dashboard Running         ║
 ╠═══════════════════════════════════════════╣
-║  Local:  http://localhost:${PORT}             ║
-║  Network: http://${ip}:${PORT}            ║
+║  Local:    http://localhost:${PORT}            ║
+║  Network:  http://${ip}:${PORT}         ║
 ╚═══════════════════════════════════════════╝
   `);
 });

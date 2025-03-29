@@ -1,89 +1,113 @@
 // views/main.js
+const { getLocalIP } = require('../utils');
+
+/**
+ * Render the main NES-style dashboard page.
+ * @param {Array} users - array of user objects
+ * @param {number} port
+ */
 function renderMain(users, port = 3000) {
-    // Import the utils to get local IP
-    const { getLocalIP } = require('../utils');
-    const localIP = getLocalIP();
-    
-    return `
-  <!DOCTYPE html>
-  <html lang="en">
-  <head>
-    <meta charset="UTF-8"/>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-    <title>Retro Avatars Dashboard</title>
-    <!-- NES.css + Press Start 2P font -->
-    <link rel="stylesheet" href="https://unpkg.com/nes.css@latest/css/nes.min.css">
-    <link href="https://fonts.googleapis.com/css?family=Press+Start+2P" rel="stylesheet">
-    <!-- Our custom style -->
-    <link rel="stylesheet" href="/style.css"/>
-  </head>
-  <body>
-    <div class="background-animation"></div>
-    
-    <div class="container">
-      <header class="main-header">
-        <div class="nes-container is-rounded title-container">
-          <h1 class="nes-text is-primary header-title">Who is Mehubar?</h1>
-          <p class="header-subtitle nes-text is-success">Heil Lorem Ipsum!</p>
-          <p class="server-info nes-text is-warning">SERVER: ${localIP}:${port} | STATUS: <a href="/status" class="nes-text is-error">/status</a></p>
-          <i class="nes-icon trophy is-large"></i>
-        </div>
-      </header>
-  
-      <section class="nes-container is-dark with-title main-section">
-        <h2 class="title nes-text is-warning">User Gallery</h2>
-        <div class="users-grid">
-          ${users.map(user => renderUserRow(user)).join('\n')}
-        </div>
-      </section>
-  
-      <footer class="main-footer nes-container is-rounded">
-        <i class="nes-icon heart"></i>
-        <p class="footer-text">
-          © 2025 Retro Avatars. Proudly using <a class="nes-text is-error" href="https://nostalgic-css.github.io/NES.css/" target="_blank">NES.css</a>
-          and <a class="nes-text is-primary" href="https://dicebear.com/styles/croodles" target="_blank">DiceBear Avatars</a>.
-        </p>
-        <i class="nes-icon heart"></i>
-      </footer>
+  const localIP = getLocalIP();
+  const anyUserOnline = users.some(u => u.isActive);
+  const pageClass = anyUserOnline ? 'classified-forbidden' : 'classified-allowed';
+  const statusMsg = anyUserOnline ? 'CLASSIFIED TALK FORBIDDEN' : 'CLASSIFIED TALK ALLOWED';
+
+  // Build icon blocks
+  const iconBlock = anyUserOnline
+    ? '<i class="nes-icon close is-large"></i> ⚠️'
+    : '<i class="nes-icon check is-large"></i> ✅';
+  const iconBlock2 = anyUserOnline
+    ? '⚠️ <i class="nes-icon close is-large"></i>'
+    : '✅ <i class="nes-icon check is-large"></i>';
+
+  return `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Who is Mehubar? - Retro Dashboard</title>
+  <!-- NES.css + Press Start 2P font -->
+  <link rel="stylesheet" href="https://unpkg.com/nes.css@latest/css/nes.min.css"/>
+  <link href="https://fonts.googleapis.com/css?family=Press+Start+2P" rel="stylesheet"/>
+  <!-- Custom style -->
+  <link rel="stylesheet" href="/style.css"/>
+</head>
+<body class="${pageClass}">
+  <div class="container">
+    <!-- Status Banner -->
+    <div class="status-banner">
+      ${iconBlock}
+      <span class="status-text">${statusMsg}</span>
+      ${iconBlock2}
     </div>
-  </body>
-  </html>
-    `.trim();
-  }
+
+    <!-- Header -->
+    <header class="main-header">
+      <div class="header-left">
+        <i class="nes-icon trophy is-large"></i>
+        <h1 class="title-text">Who is Mehubar?</h1>
+      </div>
+      <div class="header-center">
+        <span class="subtitle-text">Heil Lorem Ipsum!</span>
+      </div>
+      <div class="header-right">
+        <div class="server-info">
+          <div>SERVER: ${localIP}:${port}</div>
+          <div>STATUS: <a href="/status" class="status-link">/status</a></div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Section -->
+    <section class="main-section">
+      <div class="users-container">
+        ${users.map(renderUserCard).join('')}
+      </div>
+      <div class="refresh-button-container">
+        <button id="refreshButton" class="nes-btn is-primary refresh-button">
+          <i class="nes-icon refresh is-small"></i> Refresh Users
+        </button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Client-Side Script -->
+  <script src="/script.js"></script>
+</body>
+</html>
+  `.trim();
+}
+
+/**
+ * Renders a single user card.
+ */
+function renderUserCard(user) {
+  const statusClass = user.isActive ? 'online' : 'offline';
+  const statusText = user.isActive ? 'ONLINE' : 'OFFLINE';
   
-  /**
-   * Renders a single user row.
-   */
-  function renderUserRow(user) {
-    // Set online/offline styling
-    const statusClass = user.isActive ? 'online' : 'offline';
-    const statusText = user.isActive ? 
-      '<span class="nes-text is-success">ONLINE</span>' : 
-      '<span class="nes-text is-disabled">OFFLINE</span>';
-    
-    // Get a non-transparent background for avatar
-    const avatarUrl = user.avatar.replace('backgroundColor=transparent', `backgroundColor=${user.color.replace('#', '')}`);
-    
-    return `
-  <div class="user-card-wrapper ${statusClass}">
-    <div class="nes-container is-rounded with-title user-card" style="border-color: ${user.color};">
-      <h3 class="title" style="background-color: ${user.color};">${user.name}</h3>
-      
-      <div class="card-content">
-        <div class="avatar-container">
-          <img class="avatar pixel-art" src="${avatarUrl}" alt="avatar of ${user.name}">
-          <span class="status-badge">${statusText}</span>
-        </div>
-        <div class="details">
-          <p><span class="nes-text is-primary">Level:</span> ${user.level}</p>
-          <p><span class="nes-text is-success">Joined:</span> ${user.joinDate}</p>
-          <p><span class="nes-text is-warning">Last seen:</span> ${user.lastSeen}</p>
-          <p><span class="nes-text is-error">Bio:</span> ${user.shortDesc}</p>
-        </div>
+  // Generate a consistent avatar url based on the user id
+  const avatarUrl = `https://api.dicebear.com/6.x/croodles/svg?seed=${user.id}&backgroundColor=${user.color.replace('#','')}`;
+
+  return `
+<div class="user-card ${statusClass}" data-user-id="${user.id}">
+  <div class="card-header" style="background-color: ${user.color};">
+    <div class="name-text">${user.name}</div>
+  </div>
+  <div class="card-body">
+    <div class="avatar-section">
+      <img class="avatar-image" src="${avatarUrl}" alt="${user.name}">
+      <div class="status-indicator">${statusText}</div>
+    </div>
+    <div class="info-section">
+      <div class="bio-container">
+        <span class="bio-label">Bio:</span>
+        <div class="bio-content">${user.bio}</div>
       </div>
     </div>
   </div>
-    `.trim();
-  }
-  
+</div>
+  `.trim();
+}
+
 module.exports = { renderMain };
