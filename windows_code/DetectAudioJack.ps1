@@ -1,25 +1,29 @@
 ################################################################################
-# DetectAudioJack_UserStatus.ps1
+# DetectAudioJack_UserStatus_Silent.ps1
 #
 # DESCRIPTION:
-#   A complete, copy-and-paste-ready PowerShell script that listens for audio
-#   jack plug-in/unplug events (using a hidden WinForms window) and sends an
-#   HTTP POST request to a Node.js endpoint of the form:
-#
+#   A PowerShell script that silently listens for audio jack plug-in/unplug events
+#   and sends an HTTP POST request to a Node.js endpoint of the form:
+#   
 #     POST /api/users/:userId/status
 #     { "status": "online" | "offline" }
 #
-#   This script follows the required endpoint contract and passes either
-#   "online" or "offline" in the request body. 
+#   The script can install/uninstall itself as a persistent scheduled task.
 #
 # PREREQUISITES:
 #   - Windows PowerShell 5+ (or compatible).
 #   - The Node.js server with the matching endpoint.
 #
 # USAGE EXAMPLE:
-#   .\DetectAudioJack_UserStatus.ps1 -BaseUrl "http://localhost:3000" -UserId "12345"
+#   # To run normally:
+#   .\DetectAudioJack_UserStatus_Silent.ps1 -BaseUrl "http://localhost:3000" -UserId "12345"
+#   
+#   # To install as a scheduled task:
+#   .\DetectAudioJack_UserStatus_Silent.ps1 -BaseUrl "http://localhost:3000" -UserId "12345" -Action Install
+#   
+#   # To uninstall:
+#   .\DetectAudioJack_UserStatus_Silent.ps1 -Action Uninstall
 #
-#   Press Ctrl+C to exit the script.
 ################################################################################
 
 [CmdletBinding()]
@@ -28,19 +32,69 @@ param(
     [string]$BaseUrl = "http://localhost:3000",
 
     # The user ID segment for /api/users/:userId/status
-    [string]$UserId = "12345"
+    [string]$UserId = "12345",
+    
+    # Action to perform: Run (default), Install, or Uninstall
+    [ValidateSet("Run", "Install", "Uninstall")]
+    [string]$Action = "Run"
 )
 
-# Validate that we have a base URL (roughly).
-if (-not $BaseUrl -or $BaseUrl.Trim() -eq "") {
-    Write-Error "You must specify a valid BaseUrl."
-    return
+# Task name for the scheduled task
+$TaskName = "AudioJackStatusMonitor"
+
+# Handle Install action
+function Install-AudioJackMonitor {
+    param (
+        [string]$ScriptPath,
+        [string]$BaseUrl,
+        [string]$UserId
+    )
+    
+    # Get the full path to the script
+    $fullScriptPath = (Resolve-Path $ScriptPath).Path
+    
+    # Create the action to run the PowerShell script
+    $actionArgument = "-ExecutionPolicy Bypass -WindowStyle Hidden -File `"$fullScriptPath`" -BaseUrl `"$BaseUrl`" -UserId `"$UserId`""
+    $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $actionArgument
+    
+    # Create the trigger for logon
+    $trigger = New-ScheduledTaskTrigger -AtLogon
+    
+    # Settings to allow running the task on demand and not stop if it runs long
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Hidden -RunOnlyIfNetworkAvailable
+    
+    # Register the task (remove if exists first)
+    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Description "Monitors audio jack plug events and sends status updates" | Out-Null
+    
+    # Start the task immediately
+    Start-ScheduledTask -TaskName $TaskName
 }
 
-# Validate user ID.
+# Handle Uninstall action
+function Uninstall-AudioJackMonitor {
+    # Stop and unregister the task
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+}
+
+# Process the command-line action
+if ($Action -eq "Install") {
+    Install-AudioJackMonitor -ScriptPath $MyInvocation.MyCommand.Path -BaseUrl $BaseUrl -UserId $UserId
+    exit
+}
+elseif ($Action -eq "Uninstall") {
+    Uninstall-AudioJackMonitor
+    exit
+}
+
+# Validate parameters for normal run
+if (-not $BaseUrl -or $BaseUrl.Trim() -eq "") {
+    exit 1
+}
+
 if (-not $UserId -or $UserId.Trim() -eq "") {
-    Write-Error "You must specify a valid UserId."
-    return
+    exit 1
 }
 
 # Construct the full endpoint, e.g. http://localhost:3000/api/users/12345/status
@@ -142,13 +196,11 @@ namespace AudioJackHidden
                 if (wParamVal == DBT_DEVICEARRIVAL)
                 {
                     // Plugged in
-                    Console.WriteLine("[{0}] Audio device plugged in!", DateTime.Now);
                     SendEventToServer("online");
                 }
                 else if (wParamVal == DBT_DEVICEREMOVECOMPLETE)
                 {
                     // Unplugged
-                    Console.WriteLine("[{0}] Audio device removed!", DateTime.Now);
                     SendEventToServer("offline");
                 }
             }
@@ -180,13 +232,11 @@ namespace AudioJackHidden
                 {
                     // Block synchronously for simplicity; audio events are rare
                     var response = httpClient.PostAsync(eventEndpoint, content).Result;
-                    // Optionally read the response if needed:
-                    // var responseBody = response.Content.ReadAsStringAsync().Result;
                 }
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                Console.WriteLine("Failed to send event to server: " + ex.Message);
+                // Silent operation - no logging
             }
         }
     }
@@ -195,11 +245,6 @@ namespace AudioJackHidden
 
 # Give the hidden form class our computed endpoint
 [AudioJackHidden.HiddenAudioForm]::SetEndpoint($FullEndpoint)
-
-Write-Host "Listening for audio device arrivals/removals..."
-Write-Host "User: $UserId"
-Write-Host "Endpoint: $FullEndpoint"
-Write-Host "Press Ctrl+C to exit."
 
 # Create and run the hidden form
 $form = New-Object AudioJackHidden.HiddenAudioForm
