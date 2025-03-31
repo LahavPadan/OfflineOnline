@@ -4,9 +4,8 @@ const os = require('os');
  * A simple array of user "blueprints," each with a name and a single bio.
  */
 const USERS_INFO = [
-  { name: 'Big_Speaker', bio: 'A powerful orator who wields words like weapons.' },
   { name: 'Lahav',       bio: 'Swift as the wind, cunning as a fox.' },
-  { name: 'The Niv',     bio: 'A mysterious enigma, seldom fully understood.' },
+  { name: 'The_Niv',     bio: 'A mysterious enigma, seldom fully understood.' },
   { name: 'Itay',        bio: 'Always tinkering with the next big invention.' },
   { name: 'Oren',        bio: 'A nature lover, fiercely protective of forests.' },
   { name: 'Daniel',      bio: 'Puzzle solver extraordinaire, champion of logic.' },
@@ -53,8 +52,8 @@ function initUsers() {
   usersData = USERS_INFO.map((info, idx) => {
     const color = shuffledColors[idx % shuffledColors.length]; // reuse colors if more users than colors
     return {
-      id: idx,
-      name: info.name,
+      id: info.name.toLowerCase(), // Use lowercase name as ID
+      name: info.name, // Keep the original name for display
       bio: info.bio,
       color,
       avatar: generateAvatar(color),
@@ -68,27 +67,35 @@ function getUsers() {
   return usersData;
 }
 
-/** Toggle a user's `isActive` status. */
+/** 
+ * Toggle a user's `isActive` status.
+ * Converts userId to lowercase for case-insensitive matching
+ */
 function toggleUserStatus(userId) {
-  const idNum = parseInt(userId, 10);
-  const user = usersData.find(u => u.id === idNum);
+  // Convert to lowercase for case-insensitive matching
+  const lowercaseId = userId.toLowerCase();
+  const user = usersData.find(u => u.id === lowercaseId);
   if (!user) return { success: false, message: 'User not found' };
 
   user.isActive = !user.isActive;
   return { success: true, user };
 }
 
-/** Explicitly set a user's status to online (true) or offline (false). */
+/** 
+ * Explicitly set a user's status to online (true) or offline (false).
+ * Converts userId to lowercase for case-insensitive matching
+ */
 function setUserStatus(userId, isOnline) {
-  const idNum = parseInt(userId, 10);
-  const user = usersData.find(u => u.id === idNum);
+  // Convert to lowercase for case-insensitive matching
+  const lowercaseId = userId.toLowerCase();
+  const user = usersData.find(u => u.id === lowercaseId);
   if (!user) return { success: false, message: 'User not found' };
 
   user.isActive = !!isOnline;
   return { success: true, user };
 }
 
-/** Generate a DiceBear “croodles” avatar with a given background color. */
+/** Generate a DiceBear "croodles" avatar with a given background color. */
 function generateAvatar(bgColor) {
   const seed = Math.random().toString(36).substring(2, 10);
   return `https://api.dicebear.com/6.x/croodles/svg?seed=${seed}&backgroundColor=${bgColor.replace('#','')}`;

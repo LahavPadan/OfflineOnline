@@ -62,6 +62,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // c) update each user card
         users.forEach(u => {
+          // The data-user-id contains the lowercase name
           const card = document.querySelector(`.user-card[data-user-id="${u.id}"]`);
           if (!card) return; // if not found, skip it
 
@@ -96,10 +97,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
   /**
    * Update a single user's status in the UI
-   * @param {number} userId - the user's ID
+   * @param {string} userId - the user's ID (lowercase name)
    * @param {boolean} isActive - whether the user is online or offline
    */
   function updateUserStatus(userId, isActive) {
+    // The data-user-id contains the lowercase name
     const card = document.querySelector(`.user-card[data-user-id="${userId}"]`);
     if (!card) return;
 

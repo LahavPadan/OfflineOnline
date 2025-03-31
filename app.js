@@ -29,9 +29,10 @@ app.use(express.static(path.join(__dirname, 'public'))); // to serve style.css, 
 
 // Function to send SSE updates to all connected clients
 function sendStatusUpdate(userId, isActive) {
+  // We don't need to modify the userId here as it's already lowercase from our utils functions
   const data = JSON.stringify({
     type: 'statusUpdate',
-    userId: parseInt(userId, 10),
+    userId, // This is already lowercase from our utils functions
     isActive
   });
   
@@ -84,18 +85,19 @@ app.get('/api/users', (req, res) => {
   res.json(getUsers());
 });
 
-// Toggle user's status
+// Toggle user's status - userId from params is handled case-insensitively in the utils function
 app.post('/api/users/:userId/toggle-status', (req, res) => {
+  // The toggleUserStatus function will convert to lowercase internally
   const result = toggleUserStatus(req.params.userId);
   if (result.success) {
-    // Send SSE update to all clients
-    sendStatusUpdate(req.params.userId, result.user.isActive);
+    // Send SSE update to all clients (userId in result.user.id is already lowercase)
+    sendStatusUpdate(result.user.id, result.user.isActive);
     return res.json(result);
   }
   return res.status(404).json(result);
 });
 
-// Explicitly set user's status
+// Explicitly set user's status - userId from params is handled case-insensitively in the utils function
 app.post('/api/users/:userId/status', (req, res) => {
   const { status } = req.body;
   if (!['online', 'offline'].includes(status)) {
@@ -103,11 +105,12 @@ app.post('/api/users/:userId/status', (req, res) => {
   }
   
   const isActive = status === 'online';
+  // The setUserStatus function will convert to lowercase internally
   const result = setUserStatus(req.params.userId, isActive);
   
   if (result.success) {
-    // Send SSE update to all clients
-    sendStatusUpdate(req.params.userId, isActive);
+    // Send SSE update to all clients (userId in result.user.id is already lowercase)
+    sendStatusUpdate(result.user.id, isActive);
     return res.json(result);
   }
   return res.status(404).json(result);
