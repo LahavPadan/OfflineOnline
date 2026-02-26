@@ -7,7 +7,9 @@ const {
   getUsers,
   toggleUserStatus,
   setUserStatus,
-  getLocalIP
+  getLocalIP,
+  startMdnsAdvertisement,
+  stopMdnsAdvertisement
 } = require('./utils');
 
 // Renders the main page
@@ -117,14 +119,33 @@ app.post('/api/users/:userId/status', (req, res) => {
 });
 
 // 4) Start server
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   const ip = getLocalIP();
+
+  // Start mDNS advertisement — agents can now discover us
+  // as http://offlineonline-server.local:PORT
+  startMdnsAdvertisement(PORT);
+
   console.log(`
-╔═══════════════════════════════════════════╗
-║  Retro Avatars Dashboard Running         ║
-╠═══════════════════════════════════════════╣
-║  Local:    http://localhost:${PORT}            ║
-║  Network:  http://${ip}:${PORT}         ║
-╚═══════════════════════════════════════════╝
+╔═══════════════════════════════════════════════════════╗
+║  Retro Avatars Dashboard Running                     ║
+╠═══════════════════════════════════════════════════════╣
+║  Local:    http://localhost:${PORT}                        ║
+║  Network:  http://${ip}:${PORT}                     ║
+║  mDNS:     http://offlineonline-server.local:${PORT}      ║
+╚═══════════════════════════════════════════════════════╝
   `);
 });
+
+// 5) Graceful shutdown — de-register mDNS service before exiting
+function gracefulShutdown(signal) {
+  console.log(`\n${signal} received. Shutting down...`);
+  stopMdnsAdvertisement();
+  server.close(() => {
+    console.log('Server closed.');
+    process.exit(0);
+  });
+}
+
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));

@@ -1,4 +1,8 @@
 const os = require('os');
+const { Bonjour } = require('bonjour-service');
+
+/** Bonjour instance for mDNS service advertising. */
+let bonjourInstance = null;
 
 /**
  * A simple array of user "blueprints," each with a name and a single bio.
@@ -114,10 +118,51 @@ function getLocalIP() {
   return 'localhost';
 }
 
+/**
+ * Advertise the OfflineOnline server on the local network via mDNS.
+ * 
+ * Publishes a service named 'offlineonline-server' of type 'http' over TCP.
+ * Any machine on the LAN can reach it at:
+ *   http://offlineonline-server.local:<port>
+ * 
+ * Windows resolves .local hostnames natively via mDNS — no extra 
+ * software needed on client machines.
+ */
+function startMdnsAdvertisement(httpPort) {
+  bonjourInstance = new Bonjour();
+
+  bonjourInstance.publish({
+    name: 'offlineonline-server',  // resolves as offlineonline-server.local
+    type: 'http',                  // _http._tcp service type
+    port: httpPort,
+    txt: {                         // optional metadata agents can read
+      service: 'offlineonline',
+      version: '1.0.0'
+    }
+  });
+
+  console.log(`mDNS: Advertising as offlineonline-server.local:${httpPort}`);
+}
+
+/**
+ * Cleanly shut down the mDNS advertisement.
+ * Call on server shutdown to de-register the service from the network.
+ */
+function stopMdnsAdvertisement() {
+  if (bonjourInstance) {
+    bonjourInstance.unpublishAll(() => {
+      bonjourInstance.destroy();
+      console.log('mDNS: Service advertisement stopped');
+    });
+  }
+}
+
 module.exports = {
   initUsers,
   getUsers,
   toggleUserStatus,
   setUserStatus,
-  getLocalIP
+  getLocalIP,
+  startMdnsAdvertisement,
+  stopMdnsAdvertisement
 };
