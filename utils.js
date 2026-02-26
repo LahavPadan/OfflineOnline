@@ -1,8 +1,14 @@
 const os = require('os');
-const { Bonjour } = require('bonjour-service');
+const dgram = require('dgram');
 
-/** Bonjour instance for mDNS service advertising. */
-let bonjourInstance = null;
+/** UDP broadcast configuration */
+const DISCOVERY_PORT = 41234;
+const BROADCAST_INTERVAL = 5000; // every 5 seconds
+const SERVICE_ID = 'offlineonline';
+
+/** UDP socket reference for cleanup */
+let broadcastSocket = null;
+let broadcastTimer = null;
 
 /**
  * A simple array of user "blueprints," each with a name and a single bio.
@@ -119,41 +125,55 @@ function getLocalIP() {
 }
 
 /**
- * Advertise the OfflineOnline server on the local network via mDNS.
+ * Start broadcasting the server's presence on the LAN via UDP.
  * 
- * Publishes a service named 'offlineonline-server' of type 'http' over TCP.
- * Any machine on the LAN can reach it at:
- *   http://offlineonline-server.local:<port>
+ * Sends a JSON packet to 255.255.255.255 on DISCOVERY_PORT every
+ * BROADCAST_INTERVAL ms. The packet contains the service identifier,
+ * the server's current IPv4 address, and the HTTP port.
  * 
- * Windows resolves .local hostnames natively via mDNS — no extra 
- * software needed on client machines.
+ * Agents listen on this port and extract the server URL automatically.
+ * Because getLocalIP() is called on every broadcast, IP changes are
+ * picked up automatically on the next interval.
+ * 
+ * Uses Node.js built-in dgram — no external dependencies.
  */
-function startMdnsAdvertisement(httpPort) {
-  bonjourInstance = new Bonjour();
+function startDiscoveryBroadcast(httpPort) {
+  broadcastSocket = dgram.createSocket('udp4');
 
-  bonjourInstance.publish({
-    name: 'offlineonline-server',  // resolves as offlineonline-server.local
-    type: 'http',                  // _http._tcp service type
-    port: httpPort,
-    txt: {                         // optional metadata agents can read
-      service: 'offlineonline',
-      version: '1.0.0'
-    }
+  broadcastSocket.bind(() => {
+    broadcastSocket.setBroadcast(true);
+
+    const announce = () => {
+      const ip = getLocalIP();
+      const message = JSON.stringify({
+        service: SERVICE_ID,
+        ip,
+        port: httpPort
+      });
+      const buf = Buffer.from(message);
+      broadcastSocket.send(buf, 0, buf.length, DISCOVERY_PORT, '255.255.255.255', (err) => {
+        if (err) console.error('Broadcast error:', err);
+      });
+    };
+
+    announce(); // immediate first broadcast
+    broadcastTimer = setInterval(announce, BROADCAST_INTERVAL);
+    console.log(`UDP Discovery: Broadcasting on port ${DISCOVERY_PORT} every ${BROADCAST_INTERVAL / 1000}s`);
   });
-
-  console.log(`mDNS: Advertising as offlineonline-server.local:${httpPort}`);
 }
 
 /**
- * Cleanly shut down the mDNS advertisement.
- * Call on server shutdown to de-register the service from the network.
+ * Stop the UDP broadcast and close the socket.
  */
-function stopMdnsAdvertisement() {
-  if (bonjourInstance) {
-    bonjourInstance.unpublishAll(() => {
-      bonjourInstance.destroy();
-      console.log('mDNS: Service advertisement stopped');
-    });
+function stopDiscoveryBroadcast() {
+  if (broadcastTimer) {
+    clearInterval(broadcastTimer);
+    broadcastTimer = null;
+  }
+  if (broadcastSocket) {
+    broadcastSocket.close();
+    broadcastSocket = null;
+    console.log('UDP Discovery: Broadcast stopped');
   }
 }
 
@@ -163,6 +183,7 @@ module.exports = {
   toggleUserStatus,
   setUserStatus,
   getLocalIP,
-  startMdnsAdvertisement,
-  stopMdnsAdvertisement
+  startDiscoveryBroadcast,
+  stopDiscoveryBroadcast,
+  DISCOVERY_PORT
 };

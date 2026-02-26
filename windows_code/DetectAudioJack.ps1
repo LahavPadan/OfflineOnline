@@ -8,18 +8,21 @@
 #     POST /api/users/:userId/status
 #     { "status": "online" | "offline" }
 #
+#   The script discovers the server automatically via UDP broadcast on port 41234.
+#   No server IP or URL configuration is needed.
+#
 #   The script can install/uninstall itself as a persistent scheduled task.
 #
 # PREREQUISITES:
 #   - Windows PowerShell 5+ (or compatible).
-#   - The Node.js server with the matching endpoint.
+#   - The Node.js server with the matching endpoint running on the same subnet.
 #
 # USAGE EXAMPLE:
 #   # To run normally:
-#   .\DetectAudioJack_UserStatus_Silent.ps1 -BaseUrl "http://localhost:3000" -UserId "12345"
+#   .\DetectAudioJack_UserStatus_Silent.ps1 -UserId "Lahav"
 #   
 #   # To install as a scheduled task:
-#   .\DetectAudioJack_UserStatus_Silent.ps1 -BaseUrl "http://localhost:3000" -UserId "12345" -Action Install
+#   .\DetectAudioJack_UserStatus_Silent.ps1 -UserId "Lahav" -Action Install
 #   
 #   # To uninstall:
 #   .\DetectAudioJack_UserStatus_Silent.ps1 -Action Uninstall
@@ -28,9 +31,6 @@
 
 [CmdletBinding()]
 param(
-    # Base URL to your Node.js server, e.g. "http://localhost:3000"
-    [string]$BaseUrl = "http://localhost:3000",
-
     # The user ID segment for /api/users/:userId/status
     [string]$UserId = "12345",
     
@@ -42,19 +42,22 @@ param(
 # Task name for the scheduled task
 $TaskName = "AudioJackStatusMonitor"
 
+# UDP discovery configuration — must match the server's settings in utils.js
+$DISCOVERY_PORT = 41234
+$SERVICE_ID = "offlineonline"
+
 # Handle Install action
 function Install-AudioJackMonitor {
     param (
         [string]$ScriptPath,
-        [string]$BaseUrl,
         [string]$UserId
     )
     
     # Get the full path to the script
     $fullScriptPath = (Resolve-Path $ScriptPath).Path
     
-    # Create the action to run the PowerShell script
-    $actionArgument = "-ExecutionPolicy Bypass -WindowStyle Hidden -File `"$fullScriptPath`" -BaseUrl `"$BaseUrl`" -UserId `"$UserId`""
+    # Create the action to run the PowerShell script (no BaseUrl needed)
+    $actionArgument = "-ExecutionPolicy Bypass -WindowStyle Hidden -File `"$fullScriptPath`" -UserId `"$UserId`""
     $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $actionArgument
     
     # Create the trigger for logon
@@ -80,7 +83,7 @@ function Uninstall-AudioJackMonitor {
 
 # Process the command-line action
 if ($Action -eq "Install") {
-    Install-AudioJackMonitor -ScriptPath $MyInvocation.MyCommand.Path -BaseUrl $BaseUrl -UserId $UserId
+    Install-AudioJackMonitor -ScriptPath $MyInvocation.MyCommand.Path -UserId $UserId
     exit
 }
 elseif ($Action -eq "Uninstall") {
@@ -89,24 +92,20 @@ elseif ($Action -eq "Uninstall") {
 }
 
 # Validate parameters for normal run
-if (-not $BaseUrl -or $BaseUrl.Trim() -eq "") {
-    exit 1
-}
-
 if (-not $UserId -or $UserId.Trim() -eq "") {
     exit 1
 }
 
-# Construct the full endpoint, e.g. http://localhost:3000/api/users/12345/status
-$FullEndpoint = "$BaseUrl/api/users/$UserId/status"
-
-# Load types needed for hidden window + HTTP calls in one go
+# Load types needed for hidden window + HTTP calls + UDP discovery
 Add-Type -ReferencedAssemblies "System.Windows.Forms","System.Net.Http" -TypeDefinition @"
 namespace AudioJackHidden
 {
     using System;
     using System.Text;
+    using System.Net;
     using System.Net.Http;
+    using System.Net.Sockets;
+    using System.Threading;
     using System.Windows.Forms;
     using System.Runtime.InteropServices;
 
@@ -150,12 +149,28 @@ namespace AudioJackHidden
         // Keep a single, static HttpClient to avoid overhead of multiple instantiations
         private static HttpClient httpClient = new HttpClient();
 
-        // We'll store the endpoint from PowerShell in a static field
+        // Server endpoint — updated dynamically by UDP discovery
         private static string eventEndpoint = "";
 
-        public static void SetEndpoint(string endpoint)
+        // UDP discovery settings
+        private static int discoveryPort = 41234;
+        private static string serviceId = "offlineonline";
+        private static string userId = "";
+        private static Thread discoveryThread = null;
+
+        public static void SetUserId(string id)
         {
-            eventEndpoint = endpoint;
+            userId = id;
+        }
+
+        public static void SetDiscoveryPort(int port)
+        {
+            discoveryPort = port;
+        }
+
+        public static void SetServiceId(string id)
+        {
+            serviceId = id;
         }
 
         public HiddenAudioForm()
@@ -172,6 +187,11 @@ namespace AudioJackHidden
         {
             base.OnHandleCreated(e);
 
+            // Start UDP discovery in a background thread
+            discoveryThread = new Thread(DiscoveryListener);
+            discoveryThread.IsBackground = true;
+            discoveryThread.Start();
+
             // Prepare a device interface struct for audio render class GUID
             DEV_BROADCAST_DEVICEINTERFACE dbdi = new DEV_BROADCAST_DEVICEINTERFACE();
             dbdi.dbcc_size       = Marshal.SizeOf(dbdi);
@@ -185,6 +205,89 @@ namespace AudioJackHidden
 
             // Register for device notifications
             notificationHandle = RegisterDeviceNotification(this.Handle, buffer, DEVICE_NOTIFY_WINDOW_HANDLE);
+        }
+
+        /// <summary>
+        /// Background thread that listens for UDP broadcast packets from the server.
+        /// Each packet is a JSON object: {"service":"offlineonline","ip":"x.x.x.x","port":3000}
+        /// The endpoint is updated whenever a valid broadcast is received, so IP changes
+        /// are picked up automatically.
+        /// </summary>
+        private static void DiscoveryListener()
+        {
+            while (true)
+            {
+                try
+                {
+                    using (var udpClient = new UdpClient())
+                    {
+                        udpClient.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                        udpClient.Client.Bind(new IPEndPoint(IPAddress.Any, discoveryPort));
+
+                        while (true)
+                        {
+                            IPEndPoint remoteEP = new IPEndPoint(IPAddress.Any, 0);
+                            byte[] data = udpClient.Receive(ref remoteEP);
+                            string message = Encoding.UTF8.GetString(data);
+
+                            // Simple JSON parsing without external libraries
+                            // Looking for: {"service":"offlineonline","ip":"x.x.x.x","port":3000}
+                            if (message.Contains("\"" + serviceId + "\""))
+                            {
+                                string ip = ExtractJsonValue(message, "ip");
+                                string port = ExtractJsonValue(message, "port");
+
+                                if (!string.IsNullOrEmpty(ip) && !string.IsNullOrEmpty(port))
+                                {
+                                    string newEndpoint = "http://" + ip + ":" + port + "/api/users/" + userId + "/status";
+                                    eventEndpoint = newEndpoint;
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (Exception)
+                {
+                    // If the socket fails, wait and retry
+                    Thread.Sleep(5000);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Extract a value from a simple JSON string by key name.
+        /// Handles both string values ("key":"value") and numeric values ("key":123).
+        /// </summary>
+        private static string ExtractJsonValue(string json, string key)
+        {
+            string searchKey = "\"" + key + "\"";
+            int keyIndex = json.IndexOf(searchKey);
+            if (keyIndex < 0) return null;
+
+            int colonIndex = json.IndexOf(':', keyIndex + searchKey.Length);
+            if (colonIndex < 0) return null;
+
+            // Skip whitespace after colon
+            int valueStart = colonIndex + 1;
+            while (valueStart < json.Length && json[valueStart] == ' ') valueStart++;
+
+            if (valueStart >= json.Length) return null;
+
+            if (json[valueStart] == '"')
+            {
+                // String value
+                int valueEnd = json.IndexOf('"', valueStart + 1);
+                if (valueEnd < 0) return null;
+                return json.Substring(valueStart + 1, valueEnd - valueStart - 1);
+            }
+            else
+            {
+                // Numeric value
+                int valueEnd = valueStart;
+                while (valueEnd < json.Length && json[valueEnd] != ',' && json[valueEnd] != '}' && json[valueEnd] != ' ')
+                    valueEnd++;
+                return json.Substring(valueStart, valueEnd - valueStart);
+            }
         }
 
         // Capture and handle device-change events
@@ -236,15 +339,17 @@ namespace AudioJackHidden
             }
             catch (Exception)
             {
-                // Silent operation - no logging
+                // Silent operation — server may not be discovered yet, will retry on next event
             }
         }
     }
 }
 "@
 
-# Give the hidden form class our computed endpoint
-[AudioJackHidden.HiddenAudioForm]::SetEndpoint($FullEndpoint)
+# Configure discovery and user ID
+[AudioJackHidden.HiddenAudioForm]::SetUserId($UserId)
+[AudioJackHidden.HiddenAudioForm]::SetDiscoveryPort($DISCOVERY_PORT)
+[AudioJackHidden.HiddenAudioForm]::SetServiceId($SERVICE_ID)
 
 # Create and run the hidden form
 $form = New-Object AudioJackHidden.HiddenAudioForm

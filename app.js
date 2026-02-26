@@ -8,8 +8,9 @@ const {
   toggleUserStatus,
   setUserStatus,
   getLocalIP,
-  startMdnsAdvertisement,
-  stopMdnsAdvertisement
+  startDiscoveryBroadcast,
+  stopDiscoveryBroadcast,
+  DISCOVERY_PORT
 } = require('./utils');
 
 // Renders the main page
@@ -122,25 +123,24 @@ app.post('/api/users/:userId/status', (req, res) => {
 const server = app.listen(PORT, () => {
   const ip = getLocalIP();
 
-  // Start mDNS advertisement — agents can now discover us
-  // as http://offlineonline-server.local:PORT
-  startMdnsAdvertisement(PORT);
+  // Start UDP broadcast — agents will discover us automatically
+  startDiscoveryBroadcast(PORT);
 
   console.log(`
 ╔═══════════════════════════════════════════════════════╗
-║  Retro Avatars Dashboard Running                     ║
+║  Retro Avatars Dashboard Running                      ║
 ╠═══════════════════════════════════════════════════════╣
-║  Local:    http://localhost:${PORT}                        ║
-║  Network:  http://${ip}:${PORT}                     ║
-║  mDNS:     http://offlineonline-server.local:${PORT}      ║
+║  Local:      http://localhost:${PORT}                 ║
+║  Network:    http://${ip}:${PORT}                     ║
+║  Discovery:  UDP broadcast on port ${DISCOVERY_PORT}  ║
 ╚═══════════════════════════════════════════════════════╝
   `);
 });
 
-// 5) Graceful shutdown — de-register mDNS service before exiting
+// 5) Graceful shutdown — stop broadcast before exiting
 function gracefulShutdown(signal) {
   console.log(`\n${signal} received. Shutting down...`);
-  stopMdnsAdvertisement();
+  stopDiscoveryBroadcast();
   server.close(() => {
     console.log('Server closed.');
     process.exit(0);

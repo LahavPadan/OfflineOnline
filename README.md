@@ -1,55 +1,79 @@
-# 🎧 OfflineOnline Audio Jack Detection
- **Audio Jack Agent** — a lightweight service that reports audio plug-in/plug-out events to a central Node.js server.
+# 🖥️ OfflineOnline Server Setup
 
-The server advertises itself on the local network via **mDNS** — agents discover it automatically with zero IP configuration.
+**OfflineOnline** — a real-time presence dashboard that tracks audio jack plug-in/plug-out events across your team. The server hosts the web dashboard and broadcasts its address on the LAN via **UDP**, so agents discover it automatically with zero IP configuration.
 
-## 🛠️ Setup Guide: DetectAudioJack Script
+---
 
-Open **PowerShell as Administrator**.
+## Prerequisites
 
-## 1. 🔧 Set Environment Variables
+- [Node.js](https://nodejs.org/) (v16 or higher)
 
-```powershell
-# Set a stable, permanent directory for the script
-$env:CHOSEN_DIR = "$HOME\Documents\DetectAudioJack"
+## 1. Clone the repository
 
-# Only your display name is needed — no server IP required!
-$env:NAME_ENV = "YOUR_NAME_ON_THE_SCREEN"
+```bash
+git clone https://github.com/LahavPadan/OfflineOnline.git
+cd OfflineOnline
 ```
 
-## 2. 📥 Clone the Script
+## 2. Install dependencies
 
-```powershell
-New-Item -Path $env:CHOSEN_DIR -ItemType Directory -Force
-
-# Clone the specific file (not entire repo)
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/LahavPadan/OfflineOnline/main/windows_code/DetectAudioJack.ps1" -OutFile "$env:CHOSEN_DIR\DetectAudioJack.ps1"
+```bash
+npm install
 ```
 
-## 3. 🚀 Run Service Installation Command
+## 3. Start the server
 
-Open PowerShell as Administrator and run:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File "$env:CHOSEN_DIR\DetectAudioJack.ps1" -UserId $env:NAME_ENV -Action Install
+```bash
+npm start
 ```
 
-> **Note:** No `-BaseUrl` needed. The agent discovers the server automatically via mDNS at `offlineonline-server.local`.
+You should see:
 
-## ✅ Verify It's Running
+```
+UDP Discovery: Broadcasting on port 41234 every 5s
 
-To verify the installation:
-```powershell
-# Check installed service
-Get-Service -Name "OfflineOnline"
-
-# Verify the server is discoverable on the network
-ping offlineonline-server.local
+╔═══════════════════════════════════════════════════════╗
+║  Retro Avatars Dashboard Running                      ║
+╠═══════════════════════════════════════════════════════╣
+║  Local:      http://localhost:3000                    ║
+║  Network:    http://192.168.x.x:3000                  ║
+║  Discovery:  UDP broadcast on port 41234              ║
+╚═══════════════════════════════════════════════════════╝
 ```
 
-## 🔍 Troubleshooting
+The dashboard is now live. Open `http://192.168.x.x:3000` in any browser on the LAN (use the IP shown in the Network line).
 
-If `ping offlineonline-server.local` fails:
-- Ensure the server is running (`npm start` on the server machine)
-- Verify both machines are on the same subnet
-- Check that multicast traffic is not blocked on your network
+The server broadcasts its IP and port every 5 seconds on UDP port 41234. If the server's IP changes, agents pick up the new address automatically on the next broadcast cycle.
+
+## 4. Set up the agent on this machine
+
+If the person using the server machine is also a tracked user (i.e., they have headphones and want their status on the dashboard), follow the agent setup guide in [SETUP.md](./SETUP.md) to install the detection service on this machine as well.
+
+---
+
+## API Reference
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/` | GET | Dashboard web page |
+| `/status` | GET | Health check |
+| `/api/users` | GET | Returns all users as JSON |
+| `/api/status-updates` | GET | SSE stream for real-time status updates |
+| `/api/users/:userId/toggle-status` | POST | Toggle a user's online/offline status |
+| `/api/users/:userId/status` | POST | Set status explicitly (`{"status":"online"}` or `{"status":"offline"}`) |
+
+## Stopping the server
+
+Press `Ctrl+C` in the terminal. The server will stop broadcasting and shut down cleanly.
+
+## Troubleshooting
+
+**Dashboard loads but no status updates come through**
+- Verify agents are installed and running on client machines (see [SETUP.md](./SETUP.md))
+- Check that agents are receiving the UDP broadcast (port 41234)
+- Verify the scheduled task is running: `Get-ScheduledTask -TaskName "AudioJackStatusMonitor"`
+
+**Agents can't discover the server**
+- Ensure all machines are on the same subnet (UDP broadcast doesn't cross subnets)
+- Check that no firewall is blocking UDP port 41234
+- Verify the server is running and showing the "Broadcasting on port 41234" message
