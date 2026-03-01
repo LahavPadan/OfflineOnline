@@ -1,3 +1,4 @@
+require('dotenv').config();
 const express = require('express');
 const path = require('path');
 
@@ -128,11 +129,11 @@ const server = app.listen(PORT, () => {
 
   console.log(`
 ╔═══════════════════════════════════════════════════════╗
-║  Retro Avatars Dashboard Running                      ║
+║  Retro Avatars Dashboard Running                     ║
 ╠═══════════════════════════════════════════════════════╣
-║  Local:      http://localhost:${PORT}                 ║
-║  Network:    http://${ip}:${PORT}                     ║
-║  Discovery:  UDP broadcast on port ${DISCOVERY_PORT}  ║
+║  Local:      http://localhost:${PORT}                      ║
+║  Network:    http://${ip}:${PORT}                   ║
+║  Discovery:  UDP broadcast on port ${DISCOVERY_PORT}            ║
 ╚═══════════════════════════════════════════════════════╝
   `);
 });

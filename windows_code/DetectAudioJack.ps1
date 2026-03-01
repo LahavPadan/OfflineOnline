@@ -64,7 +64,7 @@ function Install-AudioJackMonitor {
     $trigger = New-ScheduledTaskTrigger -AtLogon
     
     # Settings to allow running the task on demand and not stop if it runs long
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Hidden -RunOnlyIfNetworkAvailable
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Hidden
     
     # Register the task (remove if exists first)
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue

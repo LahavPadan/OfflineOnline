@@ -11,17 +11,46 @@ let broadcastSocket = null;
 let broadcastTimer = null;
 
 /**
- * A simple array of user "blueprints," each with a name and a single bio.
+ * Load user blueprints from the USERS_INFO environment variable.
+ * Expected format: JSON array of objects with 'name' and 'bio' fields.
+ * Example: [{"name":"Alice","bio":"Loves coding"},{"name":"Bob","bio":"Loves music"}]
  */
-const USERS_INFO = [
-  { name: 'Lahav',       bio: 'Swift as the wind, cunning as a fox.' },
-  { name: 'The_Niv',     bio: 'A mysterious enigma, seldom fully understood.' },
-  { name: 'Itay',        bio: 'Always tinkering with the next big invention.' },
-  { name: 'Oren',        bio: 'A nature lover, fiercely protective of forests.' },
-  { name: 'Daniel',      bio: 'Puzzle solver extraordinaire, champion of logic.' },
-  { name: 'Orili',       bio: 'Adventurous pirate turned wanderer with hidden treasure.' },
-  { name: 'Tamir',       bio: 'Master of illusions, rarely seen but always felt.' },
-];
+function loadUsersInfo() {
+  const raw = process.env.USERS_INFO;
+
+  if (!raw) {
+    console.error('ERROR: USERS_INFO environment variable is not set.');
+    console.error('Create a .env file with USERS_INFO as a JSON array. See README.md for format.');
+    process.exit(1);
+  }
+
+  try {
+    const parsed = JSON.parse(raw);
+
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      throw new Error('USERS_INFO must be a non-empty JSON array.');
+    }
+
+    for (const [i, entry] of parsed.entries()) {
+      if (!entry.name || typeof entry.name !== 'string') {
+        throw new Error(`Entry ${i} is missing a valid "name" field.`);
+      }
+      if (!entry.bio) {
+        entry.bio = '';
+      }
+    }
+
+    console.log(`Loaded ${parsed.length} user(s) from USERS_INFO`);
+    return parsed;
+  } catch (err) {
+    console.error(`ERROR: Failed to parse USERS_INFO: ${err.message}`);
+    console.error('Ensure it is valid JSON. Example:');
+    console.error('USERS_INFO=\'[{"name":"Alice","bio":"Loves coding"}]\'');
+    process.exit(1);
+  }
+}
+
+const USERS_INFO = loadUsersInfo();
 
 /**
  * A pool of colors to randomly assign for each user's avatar background.
@@ -140,11 +169,20 @@ function getLocalIP() {
 function startDiscoveryBroadcast(httpPort) {
   broadcastSocket = dgram.createSocket('udp4');
 
+  // Catch socket-level errors to prevent process crash during network outages
+  broadcastSocket.on('error', (err) => {
+    console.error('UDP socket error (non-fatal):', err.message);
+  });
+
   broadcastSocket.bind(() => {
     broadcastSocket.setBroadcast(true);
 
     const announce = () => {
       const ip = getLocalIP();
+
+      // Skip broadcasting if there's no network interface available
+      if (ip === 'localhost') return;
+
       const message = JSON.stringify({
         service: SERVICE_ID,
         ip,
@@ -152,7 +190,7 @@ function startDiscoveryBroadcast(httpPort) {
       });
       const buf = Buffer.from(message);
       broadcastSocket.send(buf, 0, buf.length, DISCOVERY_PORT, '255.255.255.255', (err) => {
-        if (err) console.error('Broadcast error:', err);
+        if (err) console.error('Broadcast error (non-fatal):', err.message);
       });
     };
 
