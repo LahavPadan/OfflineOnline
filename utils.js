@@ -1,19 +1,279 @@
 const os = require('os');
 const dgram = require('dgram');
 
-/** UDP broadcast configuration */
-const DISCOVERY_PORT = 41234;
-const BROADCAST_INTERVAL = 5000; // every 5 seconds
-const SERVICE_ID = 'offlineonline';
+// ============================================================================
+// mDNS Configuration
+// ============================================================================
 
-/** UDP socket reference for cleanup */
-let broadcastSocket = null;
-let broadcastTimer = null;
+/** The custom .local hostname the server will claim */
+const MDNS_HOSTNAME = 'offlineonline-server';
+
+/** Full domain as it appears in queries */
+const MDNS_FQDN = `${MDNS_HOSTNAME}.local`;
+
+/** Standard mDNS multicast group and port (RFC 6762) */
+const MDNS_MULTICAST = '224.0.0.251';
+const MDNS_PORT = 5353;
+
+/** How long clients should cache our A record (seconds) */
+const MDNS_TTL = 120;
+
+/** How often to send unsolicited announcements (ms) */
+const ANNOUNCE_INTERVAL = 60000; // every 60 seconds
+
+/** DNS record types */
+const DNS_TYPE_A = 1;
+const DNS_CLASS_IN = 1;
+
+// ============================================================================
+// DNS Packet Encoding/Decoding
+// ============================================================================
+
+/**
+ * Encode a domain name into DNS wire format.
+ * "offlineonline-server.local" becomes:
+ *   [20]offlineonline-server[5]local[0]
+ * Each label is preceded by its length as a single byte, terminated with 0x00.
+ */
+function encodeDnsName(domain) {
+  const parts = domain.split('.');
+  const buffers = [];
+  for (const part of parts) {
+    buffers.push(Buffer.from([part.length]));
+    buffers.push(Buffer.from(part, 'ascii'));
+  }
+  buffers.push(Buffer.from([0x00])); // root label terminator
+  return Buffer.concat(buffers);
+}
+
+/**
+ * Decode a DNS name from a packet buffer starting at the given offset.
+ * Handles both inline labels and compression pointers (0xC0 prefix).
+ * Returns { name, offset } where offset points past the name in the buffer.
+ */
+function decodeDnsName(buf, offset) {
+  const labels = [];
+  let jumped = false;
+  let returnOffset = offset;
+
+  while (offset < buf.length) {
+    const len = buf[offset];
+
+    if (len === 0) {
+      // Root label — end of name
+      if (!jumped) returnOffset = offset + 1;
+      break;
+    }
+
+    if ((len & 0xC0) === 0xC0) {
+      // Compression pointer — next byte is the offset into the packet
+      if (!jumped) returnOffset = offset + 2;
+      offset = ((len & 0x3F) << 8) | buf[offset + 1];
+      jumped = true;
+      continue;
+    }
+
+    // Regular label
+    offset++;
+    labels.push(buf.toString('ascii', offset, offset + len));
+    offset += len;
+  }
+
+  return { name: labels.join('.'), offset: returnOffset };
+}
+
+/**
+ * Parse the question section of an incoming DNS query.
+ * Returns an array of { name, type, class } objects.
+ */
+function parseQuestions(buf, offset, count) {
+  const questions = [];
+  for (let i = 0; i < count; i++) {
+    const decoded = decodeDnsName(buf, offset);
+    offset = decoded.offset;
+
+    if (offset + 4 > buf.length) break;
+
+    const qtype = buf.readUInt16BE(offset);
+    // Mask off the top bit (mDNS unicast-response flag) for class comparison
+    const qclass = buf.readUInt16BE(offset + 2) & 0x7FFF;
+    offset += 4;
+
+    questions.push({ name: decoded.name, type: qtype, class: qclass });
+  }
+  return { questions, offset };
+}
+
+/**
+ * Build a complete mDNS response packet with a single A record answer.
+ * 
+ * Packet structure:
+ *   Header (12 bytes): transaction ID, flags, counts
+ *   Answer: encoded name, type A, class IN (cache-flush), TTL, 4-byte IPv4
+ */
+function buildResponse(ipAddress) {
+  const ipParts = ipAddress.split('.').map(Number);
+  const nameEncoded = encodeDnsName(MDNS_FQDN);
+
+  // Header: 12 bytes
+  const header = Buffer.alloc(12);
+  header.writeUInt16BE(0x0000, 0);  // Transaction ID (always 0 for mDNS)
+  header.writeUInt16BE(0x8400, 2);  // Flags: response (0x8000) + authoritative (0x0400)
+  header.writeUInt16BE(0, 4);       // Question count: 0
+  header.writeUInt16BE(1, 6);       // Answer count: 1
+  header.writeUInt16BE(0, 8);       // Authority count: 0
+  header.writeUInt16BE(0, 10);      // Additional count: 0
+
+  // Answer record
+  const answerMeta = Buffer.alloc(10);
+  answerMeta.writeUInt16BE(DNS_TYPE_A, 0);          // Type: A
+  answerMeta.writeUInt16BE(DNS_CLASS_IN | 0x8000, 2); // Class: IN + cache-flush bit
+  answerMeta.writeUInt32BE(MDNS_TTL, 4);            // TTL: 120 seconds
+  answerMeta.writeUInt16BE(4, 8);                    // Data length: 4 bytes (IPv4)
+
+  // IPv4 address data
+  const ipData = Buffer.from(ipParts);
+
+  return Buffer.concat([header, nameEncoded, answerMeta, ipData]);
+}
+
+// ============================================================================
+// mDNS Responder
+// ============================================================================
+
+let mdnsSocket = null;
+let announceTimer = null;
+
+/**
+ * Start the mDNS A-record responder.
+ * 
+ * Joins the mDNS multicast group (224.0.0.251) on port 5353 with SO_REUSEADDR
+ * so it coexists with other mDNS processes (Chrome, Spotify, Windows built-in).
+ * 
+ * Listens for incoming DNS queries. When a query asks for the A record of
+ * "offlineonline-server.local", responds with the server's current IPv4 address.
+ * 
+ * Also sends periodic unsolicited announcements to proactively update caches
+ * on the network without waiting for a query.
+ */
+function startMdnsResponder() {
+  mdnsSocket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+
+  mdnsSocket.on('error', (err) => {
+    console.error('mDNS socket error (non-fatal):', err.message);
+  });
+
+  mdnsSocket.on('message', (msg, rinfo) => {
+    // Ignore packets that are too small to be valid DNS
+    if (msg.length < 12) return;
+
+    const flags = msg.readUInt16BE(2);
+
+    // Ignore responses (bit 15 set) — we only care about queries
+    if (flags & 0x8000) return;
+
+    const qdcount = msg.readUInt16BE(4);
+    if (qdcount === 0) return;
+
+    const { questions } = parseQuestions(msg, 12, qdcount);
+
+    for (const q of questions) {
+      // Check if someone is asking for our hostname's A record
+      if (q.type === DNS_TYPE_A && q.class === DNS_CLASS_IN &&
+          q.name.toLowerCase() === MDNS_FQDN) {
+
+        const ip = getLocalIP();
+        if (ip === 'localhost') return; // no network, can't respond
+
+        const response = buildResponse(ip);
+        mdnsSocket.send(response, 0, response.length, MDNS_PORT, MDNS_MULTICAST, (err) => {
+          if (err) console.error('mDNS response error (non-fatal):', err.message);
+        });
+      }
+    }
+  });
+
+  mdnsSocket.bind(MDNS_PORT, () => {
+    mdnsSocket.addMembership(MDNS_MULTICAST);
+
+    // Send an immediate announcement so devices learn our name right away
+    sendAnnouncement();
+
+    // Periodically re-announce to refresh caches and handle IP changes
+    announceTimer = setInterval(sendAnnouncement, ANNOUNCE_INTERVAL);
+
+    console.log(`mDNS Responder: ${MDNS_FQDN} on ${MDNS_MULTICAST}:${MDNS_PORT}`);
+  });
+}
+
+/**
+ * Send an unsolicited mDNS announcement (gratuitous response).
+ * This proactively pushes our A record to all mDNS listeners on the network,
+ * updating their caches without waiting for them to query us.
+ */
+function sendAnnouncement() {
+  if (!mdnsSocket) return;
+
+  const ip = getLocalIP();
+  if (ip === 'localhost') return;
+
+  const response = buildResponse(ip);
+  mdnsSocket.send(response, 0, response.length, MDNS_PORT, MDNS_MULTICAST, (err) => {
+    if (err) console.error('mDNS announcement error (non-fatal):', err.message);
+  });
+}
+
+/**
+ * Stop the mDNS responder and clean up.
+ * Sends a "goodbye" packet with TTL=0 to tell clients to flush the cached record.
+ */
+function stopMdnsResponder() {
+  if (announceTimer) {
+    clearInterval(announceTimer);
+    announceTimer = null;
+  }
+  if (mdnsSocket) {
+    // Send goodbye (TTL=0) to flush caches
+    const ip = getLocalIP();
+    if (ip !== 'localhost') {
+      const nameEncoded = encodeDnsName(MDNS_FQDN);
+      const header = Buffer.alloc(12);
+      header.writeUInt16BE(0x0000, 0);
+      header.writeUInt16BE(0x8400, 2);
+      header.writeUInt16BE(0, 4);
+      header.writeUInt16BE(1, 6);
+      header.writeUInt16BE(0, 8);
+      header.writeUInt16BE(0, 10);
+
+      const answerMeta = Buffer.alloc(10);
+      answerMeta.writeUInt16BE(DNS_TYPE_A, 0);
+      answerMeta.writeUInt16BE(DNS_CLASS_IN | 0x8000, 2);
+      answerMeta.writeUInt32BE(0, 4); // TTL = 0 means "delete this record"
+      answerMeta.writeUInt16BE(4, 8);
+
+      const ipParts = ip.split('.').map(Number);
+      const goodbye = Buffer.concat([header, nameEncoded, answerMeta, Buffer.from(ipParts)]);
+
+      try {
+        mdnsSocket.send(goodbye, 0, goodbye.length, MDNS_PORT, MDNS_MULTICAST);
+      } catch (e) {
+        // Best effort — socket may already be closing
+      }
+    }
+
+    mdnsSocket.close();
+    mdnsSocket = null;
+    console.log('mDNS Responder: Stopped');
+  }
+}
+
+// ============================================================================
+// User Management
+// ============================================================================
 
 /**
  * Load user blueprints from the USERS_INFO environment variable.
  * Expected format: JSON array of objects with 'name' and 'bio' fields.
- * Example: [{"name":"Alice","bio":"Loves coding"},{"name":"Bob","bio":"Loves music"}]
  */
 function loadUsersInfo() {
   const raw = process.env.USERS_INFO;
@@ -52,9 +312,6 @@ function loadUsersInfo() {
 
 const USERS_INFO = loadUsersInfo();
 
-/**
- * A pool of colors to randomly assign for each user's avatar background.
- */
 const COLOR_POOL = [
   '#ff6b6b','#48dbfb','#1dd1a1','#feca57',
   '#54a0ff','#ff9ff3','#ffa502','#00d2d3',
@@ -66,12 +323,8 @@ const COLOR_POOL = [
   '#c7ecee','#f0932b','#eb4d4b','#22a6b3'
 ];
 
-/** In-memory array of fully-initialized user objects. */
 let usersData = [];
 
-/**
- * Shuffle an array in-place using Fisher-Yates.
- */
 function shuffleArray(arr) {
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -80,19 +333,13 @@ function shuffleArray(arr) {
   return arr;
 }
 
-/**
- * One-time initializer: merges USERS_INFO with random color assignments 
- * and DiceBear-based avatar URLs. All users start offline (`isActive = false`).
- */
 function initUsers() {
-  // Shuffle colors so each user gets a random color from the pool
   const shuffledColors = shuffleArray([...COLOR_POOL]);
-
   usersData = USERS_INFO.map((info, idx) => {
-    const color = shuffledColors[idx % shuffledColors.length]; // reuse colors if more users than colors
+    const color = shuffledColors[idx % shuffledColors.length];
     return {
-      id: info.name.toLowerCase(), // Use lowercase name as ID
-      name: info.name, // Keep the original name for display
+      id: info.name.toLowerCase(),
+      name: info.name,
       bio: info.bio,
       color,
       avatar: generateAvatar(color),
@@ -101,46 +348,31 @@ function initUsers() {
   });
 }
 
-/** Return the current user list. */
 function getUsers() {
   return usersData;
 }
 
-/** 
- * Toggle a user's `isActive` status.
- * Converts userId to lowercase for case-insensitive matching
- */
 function toggleUserStatus(userId) {
-  // Convert to lowercase for case-insensitive matching
   const lowercaseId = userId.toLowerCase();
   const user = usersData.find(u => u.id === lowercaseId);
   if (!user) return { success: false, message: 'User not found' };
-
   user.isActive = !user.isActive;
   return { success: true, user };
 }
 
-/** 
- * Explicitly set a user's status to online (true) or offline (false).
- * Converts userId to lowercase for case-insensitive matching
- */
 function setUserStatus(userId, isOnline) {
-  // Convert to lowercase for case-insensitive matching
   const lowercaseId = userId.toLowerCase();
   const user = usersData.find(u => u.id === lowercaseId);
   if (!user) return { success: false, message: 'User not found' };
-
   user.isActive = !!isOnline;
   return { success: true, user };
 }
 
-/** Generate a DiceBear "croodles" avatar with a given background color. */
 function generateAvatar(bgColor) {
   const seed = Math.random().toString(36).substring(2, 10);
   return `https://api.dicebear.com/6.x/croodles/svg?seed=${seed}&backgroundColor=${bgColor.replace('#','')}`;
 }
 
-/** Get local IP address for console logging. */
 function getLocalIP() {
   const nets = os.networkInterfaces();
   for (const netName of Object.keys(nets)) {
@@ -153,75 +385,13 @@ function getLocalIP() {
   return 'localhost';
 }
 
-/**
- * Start broadcasting the server's presence on the LAN via UDP.
- * 
- * Sends a JSON packet to 255.255.255.255 on DISCOVERY_PORT every
- * BROADCAST_INTERVAL ms. The packet contains the service identifier,
- * the server's current IPv4 address, and the HTTP port.
- * 
- * Agents listen on this port and extract the server URL automatically.
- * Because getLocalIP() is called on every broadcast, IP changes are
- * picked up automatically on the next interval.
- * 
- * Uses Node.js built-in dgram — no external dependencies.
- */
-function startDiscoveryBroadcast(httpPort) {
-  broadcastSocket = dgram.createSocket('udp4');
-
-  // Catch socket-level errors to prevent process crash during network outages
-  broadcastSocket.on('error', (err) => {
-    console.error('UDP socket error (non-fatal):', err.message);
-  });
-
-  broadcastSocket.bind(() => {
-    broadcastSocket.setBroadcast(true);
-
-    const announce = () => {
-      const ip = getLocalIP();
-
-      // Skip broadcasting if there's no network interface available
-      if (ip === 'localhost') return;
-
-      const message = JSON.stringify({
-        service: SERVICE_ID,
-        ip,
-        port: httpPort
-      });
-      const buf = Buffer.from(message);
-      broadcastSocket.send(buf, 0, buf.length, DISCOVERY_PORT, '255.255.255.255', (err) => {
-        if (err) console.error('Broadcast error (non-fatal):', err.message);
-      });
-    };
-
-    announce(); // immediate first broadcast
-    broadcastTimer = setInterval(announce, BROADCAST_INTERVAL);
-    console.log(`UDP Discovery: Broadcasting on port ${DISCOVERY_PORT} every ${BROADCAST_INTERVAL / 1000}s`);
-  });
-}
-
-/**
- * Stop the UDP broadcast and close the socket.
- */
-function stopDiscoveryBroadcast() {
-  if (broadcastTimer) {
-    clearInterval(broadcastTimer);
-    broadcastTimer = null;
-  }
-  if (broadcastSocket) {
-    broadcastSocket.close();
-    broadcastSocket = null;
-    console.log('UDP Discovery: Broadcast stopped');
-  }
-}
-
 module.exports = {
   initUsers,
   getUsers,
   toggleUserStatus,
   setUserStatus,
   getLocalIP,
-  startDiscoveryBroadcast,
-  stopDiscoveryBroadcast,
-  DISCOVERY_PORT
+  startMdnsResponder,
+  stopMdnsResponder,
+  MDNS_FQDN
 };

@@ -9,9 +9,9 @@ const {
   toggleUserStatus,
   setUserStatus,
   getLocalIP,
-  startDiscoveryBroadcast,
-  stopDiscoveryBroadcast,
-  DISCOVERY_PORT
+  startMdnsResponder,
+  stopMdnsResponder,
+  MDNS_FQDN
 } = require('./utils');
 
 // Renders the main page
@@ -33,10 +33,9 @@ app.use(express.static(path.join(__dirname, 'public'))); // to serve style.css, 
 
 // Function to send SSE updates to all connected clients
 function sendStatusUpdate(userId, isActive) {
-  // We don't need to modify the userId here as it's already lowercase from our utils functions
   const data = JSON.stringify({
     type: 'statusUpdate',
-    userId, // This is already lowercase from our utils functions
+    userId,
     isActive
   });
   
@@ -49,22 +48,18 @@ function sendStatusUpdate(userId, isActive) {
 
 // Server-Sent Events endpoint
 app.get('/api/status-updates', (req, res) => {
-  // Set SSE headers
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',
     'Connection': 'keep-alive'
   });
   
-  // Send initial connection response
   res.write('data: {"type":"connected"}\n\n');
   
-  // Add client to the list
   const clientId = Date.now();
   const newClient = { id: clientId, res };
   clients.push(newClient);
   
-  // Remove client on disconnect
   req.on('close', () => {
     const index = clients.findIndex(client => client.id === clientId);
     if (index !== -1) {
@@ -79,7 +74,7 @@ app.get('/', (req, res) => {
   res.send(renderMain(getUsers(), PORT));
 });
 
-// Status/health check (optional)
+// Status/health check
 app.get('/status', (req, res) => {
   res.send('<h1>Server OK</h1>');
 });
@@ -89,19 +84,17 @@ app.get('/api/users', (req, res) => {
   res.json(getUsers());
 });
 
-// Toggle user's status - userId from params is handled case-insensitively in the utils function
+// Toggle user's status
 app.post('/api/users/:userId/toggle-status', (req, res) => {
-  // The toggleUserStatus function will convert to lowercase internally
   const result = toggleUserStatus(req.params.userId);
   if (result.success) {
-    // Send SSE update to all clients (userId in result.user.id is already lowercase)
     sendStatusUpdate(result.user.id, result.user.isActive);
     return res.json(result);
   }
   return res.status(404).json(result);
 });
 
-// Explicitly set user's status - userId from params is handled case-insensitively in the utils function
+// Explicitly set user's status
 app.post('/api/users/:userId/status', (req, res) => {
   const { status } = req.body;
   if (!['online', 'offline'].includes(status)) {
@@ -109,11 +102,9 @@ app.post('/api/users/:userId/status', (req, res) => {
   }
   
   const isActive = status === 'online';
-  // The setUserStatus function will convert to lowercase internally
   const result = setUserStatus(req.params.userId, isActive);
   
   if (result.success) {
-    // Send SSE update to all clients (userId in result.user.id is already lowercase)
     sendStatusUpdate(result.user.id, isActive);
     return res.json(result);
   }
@@ -124,8 +115,8 @@ app.post('/api/users/:userId/status', (req, res) => {
 const server = app.listen(PORT, () => {
   const ip = getLocalIP();
 
-  // Start UDP broadcast — agents will discover us automatically
-  startDiscoveryBroadcast(PORT);
+  // Start custom mDNS responder — claims offlineonline-server.local
+  startMdnsResponder();
 
   console.log(`
 ╔═══════════════════════════════════════════════════════╗
@@ -133,15 +124,15 @@ const server = app.listen(PORT, () => {
 ╠═══════════════════════════════════════════════════════╣
 ║  Local:      http://localhost:${PORT}                      ║
 ║  Network:    http://${ip}:${PORT}                   ║
-║  Discovery:  UDP broadcast on port ${DISCOVERY_PORT}            ║
+║  mDNS:       http://${MDNS_FQDN}:${PORT}    ║
 ╚═══════════════════════════════════════════════════════╝
   `);
 });
 
-// 5) Graceful shutdown — stop broadcast before exiting
+// 5) Graceful shutdown — stop mDNS responder before exiting
 function gracefulShutdown(signal) {
   console.log(`\n${signal} received. Shutting down...`);
-  stopDiscoveryBroadcast();
+  stopMdnsResponder();
   server.close(() => {
     console.log('Server closed.');
     process.exit(0);
