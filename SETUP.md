@@ -8,17 +8,29 @@ The agent is a PowerShell script that detects audio jack plug-in/unplug events a
 - PowerShell 5+ (built into Windows)
 - The OfflineOnline server must be running on the network (see [README.md](./README.md))
 
-## Install the agent
+## 1. Set environment variables
 
 Open **PowerShell as Administrator** and run:
 
 ```powershell
+# Set a stable, permanent directory for the script
 $env:CHOSEN_DIR = "$HOME\Documents\DetectAudioJack"
+
+# Your display name — must match a name in the server's .env file
 $env:NAME_ENV = "YOUR_NAME_HERE"
+```
 
+## 2. Download the script
+
+```powershell
 New-Item -Path $env:CHOSEN_DIR -ItemType Directory -Force
-Copy-Item -Path ".\DetectAudioJack.ps1" -Destination "$env:CHOSEN_DIR\DetectAudioJack.ps1" -Force
 
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/LahavPadan/OfflineOnline/main/DetectAudioJack.ps1" -OutFile "$env:CHOSEN_DIR\DetectAudioJack.ps1"
+```
+
+## 3. Install the agent
+
+```powershell
 powershell -ExecutionPolicy Bypass -File "$env:CHOSEN_DIR\DetectAudioJack.ps1" -BaseUrl "http://offlineonline-server.local:3000" -UserId $env:NAME_ENV -Action Install
 ```
 

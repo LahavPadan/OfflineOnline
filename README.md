@@ -4,6 +4,18 @@
 
 ---
 
+## Dashboard Preview
+
+**All users offline:**
+
+![Dashboard Offline](images/dashboard_offline.png)
+
+**Users online (headphones plugged in):**
+
+![Dashboard Online](images/dashboard_online.png)
+
+---
+
 ## Prerequisites
 
 - [Node.js](https://nodejs.org/) (v16 or higher)
