@@ -25,7 +25,7 @@ $env:NAME_ENV = "YOUR_NAME_HERE"
 ```powershell
 New-Item -Path $env:CHOSEN_DIR -ItemType Directory -Force
 
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/LahavPadan/OfflineOnline/main/DetectAudioJack.ps1" -OutFile "$env:CHOSEN_DIR\DetectAudioJack.ps1"
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/LahavPadan/OfflineOnline/main/windows_code/DetectAudioJack.ps1" -OutFile "$env:CHOSEN_DIR\DetectAudioJack.ps1"
 ```
 
 ## 3. Install the agent
