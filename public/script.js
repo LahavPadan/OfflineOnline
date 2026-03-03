@@ -153,30 +153,6 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshBtn.addEventListener('click', () => refreshUsers(true));
   }
 
-  // 3) CLICKING ON A CARD => TOGGLE USER STATUS
-  const cards = document.querySelectorAll('.user-card');
-  cards.forEach(card => {
-    card.addEventListener('click', () => {
-      const userId = card.getAttribute('data-user-id');
-      if (!userId) return;
-
-      fetch(`/api/users/${userId}/toggle-status`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' }
-      })
-        .then(res => res.json())
-        .then(data => {
-          if (data.success) {
-            // Immediately update UI with the new status
-            updateUserStatus(userId, data.user.isActive);
-          } else {
-            console.error('Toggle failed:', data.message);
-          }
-        })
-        .catch(err => console.error('Error toggling user status:', err));
-    });
-  });
-
   // Initial load of users
   refreshUsers(true);
 });
