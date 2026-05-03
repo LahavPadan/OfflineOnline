@@ -35,19 +35,24 @@ npm install
 
 ## 3. Configure users
 
-Copy the example environment file and edit it with your team's names:
+Copy the example users file and edit it with your team's names:
 
 ```bash
-cp .env.example .env
+cp users.json.example users.json
 ```
 
-Edit `.env` with your user roster as a JSON array:
+Edit `users.json` with your team roster:
 
-```env
-USERS_INFO='[{"name":"Alice","bio":"Loves coding"},{"name":"Bob","bio":"Loves music"}]'
+```json
+[
+  { "name": "Alice", "bio": "Loves coding" },
+  { "name": "Bob", "bio": "Loves music" }
+]
 ```
 
-Each entry needs a `name` (required) and `bio` (optional). The `name` is lowercased to create the user ID and must match what the agent sends. If `bio` is omitted it defaults to blank.
+Each entry needs a `name` (required) and `bio` (optional). The `name` is lowercased to create the user ID and must match what the agent sends.
+
+You can also manage users through the **admin panel** at `http://offlineonline-server.local:3000/admin` while the server is running — add, remove, and reload users without restarting.
 
 ## 4. Start the server
 
@@ -98,9 +103,43 @@ If the person using the server machine is also a tracked user (i.e., they have h
 | `/api/users/:userId/toggle-status` | POST | Toggle a user's online/offline status |
 | `/api/users/:userId/status` | POST | Set status explicitly (`{"status":"online"}` or `{"status":"offline"}`) |
 
+## Running the server in the background
+
+To run the server as a background task that starts automatically on boot, open **PowerShell as Administrator** and run:
+
+```powershell
+$action = New-ScheduledTaskAction -Execute "node.exe" -Argument "app.js" -WorkingDirectory "C:\path\to\OfflineOnline"
+$trigger = New-ScheduledTaskTrigger -AtStartup
+$settings = New-ScheduledTaskSettingsSet -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit 0 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+$principal = New-ScheduledTaskPrincipal -UserId "$env:USERNAME" -LogonType S4U -RunLevel Highest
+
+Register-ScheduledTask -TaskName "OfflineOnlineServer" -Action $action -Trigger $trigger -Settings $settings -Principal $principal
+
+Start-ScheduledTask -TaskName "OfflineOnlineServer"
+```
+
+Update the `-WorkingDirectory` path to match your project location.
+
+**Managing the server task:**
+
+```powershell
+# Check status
+Get-ScheduledTask -TaskName "OfflineOnlineServer" | Select-Object State
+
+# Stop
+Stop-ScheduledTask -TaskName "OfflineOnlineServer"
+
+# Restart
+Stop-ScheduledTask -TaskName "OfflineOnlineServer"
+Start-ScheduledTask -TaskName "OfflineOnlineServer"
+
+# Remove entirely
+Unregister-ScheduledTask -TaskName "OfflineOnlineServer" -Confirm:$false
+```
+
 ## Stopping the server
 
-Press `Ctrl+C` in the terminal. The server will send an mDNS goodbye packet and shut down cleanly.
+If running in the foreground, press `Ctrl+C` in the terminal. If running as a background task, use `Stop-ScheduledTask` above. The server will send an mDNS goodbye packet and shut down cleanly.
 
 ## Troubleshooting
 
